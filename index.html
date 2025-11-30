@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Koło Niespodzianek</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; text-align: center; background: #f0f2f5; color: #333; padding: 20px; }
+        
+        /* Sekcja Admina */
+        #admin-panel { display: none; background: #333; color: white; padding: 20px; border-radius: 8px; margin-bottom: 20px; text-align: left; }
+        #admin-panel h2 { margin-top: 0; color: #ffcc00; }
+        .admin-row { margin: 10px 0; display: flex; gap: 10px; }
+        
+        /* Koło i Gra */
+        #game-container { max-width: 600px; margin: 0 auto; }
+        #canvas-container { position: relative; width: 300px; height: 300px; margin: 0 auto 20px; }
+        canvas { width: 100%; height: 100%; transform: rotate(0deg); transition: transform 4s cubic-bezier(0.25, 0.1, 0.25, 1); }
+        .arrow { position: absolute; top: -15px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 15px solid transparent; border-right: 15px solid transparent; border-top: 25px solid #ff4444; z-index: 10; filter: drop-shadow(0 2px 2px rgba(0,0,0,0.3)); }
+        
+        /* Formularze */
+        input, select { padding: 10px; border-radius: 5px; border: 1px solid #ccc; }
+        button { padding: 10px 20px; border-radius: 5px; border: none; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .btn-spin { background: #007bff; color: white; font-size: 1.2rem; padding: 15px 40px; margin-top: 10px; width: 100%; }
+        .btn-spin:disabled { background: #ccc; cursor: not-allowed; }
+        .btn-admin { background: #ffcc00; color: #333; }
+        .btn-danger { background: #dc3545; color: white; }
+
+        /* Statusy i Wyniki */
+        #status-display { margin: 20px 0; font-size: 1.2rem; min-height: 1.5em; }
+        #secret-prize-modal { display: none; background: #d4edda; border: 2px solid #28a745; color: #155724; padding: 20px; border-radius: 10px; margin-top: 20px; animation: popIn 0.5s; }
+        
+        @keyframes popIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+        .hidden { display: none !important; }
+        .won-badge { background: #6c757d; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.8em; margin-left: 5px; }
+    </style>
+</head>
+<body>
+
+    <div id="admin-panel">
+        <h2>🔧 Panel Admina</h2>
+        <div class="admin-row">
+            <label>Limit losowań na osobę:</label>
+            <input type="number" id="adminSpinLimit" value="1" style="width: 50px;">
+            <button class="btn-admin" id="saveConfigBtn">Zapisz ustawienia</button>
+        </div>
+        <hr style="border-color: #555;">
+        <div class="admin-row">
+            <input type="text" id="prizeNumber" placeholder="Numer (np. 1)" style="width: 80px;">
+            <input type="text" id="prizeSecret" placeholder="Ukryta nagroda (np. Laptop)" style="flex-grow: 1;">
+            <button class="btn-admin" id="addPrizeBtn">Dodaj Nagrodę</button>
+        </div>
+        <div class="admin-row" style="justify-content: space-between; margin-top: 20px;">
+            <button class="btn-danger" id="resetGameBtn">⚠️ ZRESETUJ CAŁĄ GRĘ</button>
+        </div>
+        <div id="admin-prizes-list" style="margin-top: 10px; font-size: 0.9em; color: #ccc;"></div>
+    </div>
+
+    <div id="game-container">
+        <h1>Wielkie Losowanie 🎁</h1>
+
+        <div id="login-section">
+            <p>Wpisz swoje imię, aby dołączyć do gry:</p>
+            <input type="text" id="playerNameInput" placeholder="Twoje imię...">
+            <button class="btn-spin" id="joinBtn" style="background: #28a745;">DOŁĄCZ</button>
+        </div>
+
+        <div id="wheel-section" class="hidden">
+            <div id="user-info" style="margin-bottom: 10px; font-weight: bold; color: #555;"></div>
+            
+            <div id="canvas-container">
+                <div class="arrow"></div>
+                <canvas id="wheel" width="500" height="500"></canvas>
+            </div>
+
+            <div id="status-display">Czekaj na swoją kolej...</div>
+            
+            <button id="spinBtn" class="btn-spin" disabled>ZAKRĘĆ KOŁEM!</button>
+
+            <div id="secret-prize-modal">
+                <h3>🎉 GRATULACJE! 🎉</h3>
+                <p>Wylosowałeś numer <span id="win-num" style="font-weight:bold"></span>.</p>
+                <p>Twoja nagroda to:</p>
+                <h1 id="win-secret">???</h1>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, set, push, onValue, update, remove, get } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        // Konfiguracja Firebase
+        const firebaseConfig = {
+            apiKey: "AIzaSyC7LMxmsx5hxQgYpRr6PGtPGoFJCQ6S_Ag",
+            authDomain: "wheel-decide-70f9c.firebaseapp.com",
+            databaseURL: "https://wheel-decide-70f9c-default-rtdb.europe-west1.firebasedatabase.app",
+            projectId: "wheel-decide-70f9c",
+            storageBucket: "wheel-decide-70f9c.firebasestorage.app",
+            messagingSenderId: "570584620154",
+            appId: "1:570584620154:web:0ee1ac7a1944eb7922afc3"
+        };
+          
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        // Referencje do bazy
+        const configRef = ref(db, 'config');
+        const prizesRef = ref(db, 'prizes');
+        const usersRef = ref(db, 'users');
+        const gameStateRef = ref(db, 'gameState');
+
+        // Zmienne lokalne
+        let myUserId = localStorage.getItem('wheel_userId');
+        let myName = localStorage.getItem('wheel_userName');
+        let mySpinCount = 0;
+        let globalSpinLimit = 1;
+        let prizes = []; // {id, number, secret, wonBy}
+        let currentRotation = 0;
+        let isSpinning = false;
+
+        // --- INIT ---
+        checkAdminMode();
+        if (myUserId && myName) {
+            showGameInterface();
+        }
+
+        // --- LOGIKA ADMINA ---
+        function checkAdminMode() {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('mode') === 'admin') {
+                document.getElementById('admin-panel').style.display = 'block';
+                setupAdminListeners();
+            }
+        }
+
+        function setupAdminListeners() {
+            document.getElementById('addPrizeBtn').addEventListener('click', () => {
+                const num = document.getElementById('prizeNumber').value;
+                const secret = document.getElementById('prizeSecret').value;
+                if (num && secret) {
+                    push(prizesRef, { number: num, secret: secret, wonBy: null });
+                    document.getElementById('prizeNumber').value = '';
+                    document.getElementById('prizeSecret').value = '';
+                }
+            });
+
+            document.getElementById('saveConfigBtn').addEventListener('click', () => {
+                const limit = parseInt(document.getElementById('adminSpinLimit').value);
+                update(configRef, { spinLimit: limit });
+                alert('Zapisano limit!');
+            });
+
+            document.getElementById('resetGameBtn').addEventListener('click', () => {
+                if(confirm("Czy na pewno chcesz usunąć wszystkich użytkowników, historię i zresetować nagrody?")) {
+                    set(usersRef, null);
+                    set(gameStateRef, null);
+                    // Reset nagród (odznaczamy 'wonBy', ale zostawiamy listę)
+                    get(prizesRef).then(snap => {
+                        if(snap.exists()) {
+                            snap.forEach(child => {
+                                update(ref(db, `prizes/${child.key}`), { wonBy: null });
+                            });
+                        }
+                    });
+                    alert('Zresetowano!');
+                }
+            });
+        }
+
+        // --- LOGIKA UŻYTKOWNIKA ---
+        
+        // 1. Logowanie / Dołączanie
+        document.getElementById('joinBtn').addEventListener('click', async () => {
+            const name = document.getElementById('playerNameInput').value.trim();
+            if (!name) return;
+
+            // Tworzymy nowe ID użytkownika
+            if (!myUserId) {
+                const newUserRef = push(usersRef);
+                myUserId = newUserRef.key;
+                localStorage.setItem('wheel_userId', myUserId);
+            }
+            
+            myName = name;
+            localStorage.setItem('wheel_userName', myName);
+            
+            // Zapisz/Zaktualizuj w bazie
+            await update(ref(db, `users/${myUserId}`), {
+                name: myName,
+                spinsUsed: 0 // Default
+            });
+
+            showGameInterface();
+        });
+
+        function showGameInterface() {
+            document.getElementById('login-section').classList.add('hidden');
+            document.getElementById('wheel-section').classList.remove('hidden');
+            document.getElementById('user-info').innerText = `Grasz jako: ${myName}`;
+            
+            // Pobierz aktualny stan spinsUsed tego usera
+            onValue(ref(db, `users/${myUserId}`), (snap) => {
+                const data = snap.val();
+                if (data) mySpinCount = data.spinsUsed || 0;
+                updateButtonState();
+            });
+        }
+
+        // 2. Synchronizacja Danych
+        onValue(configRef, (snap) => {
+            const data = snap.val();
+            if (data) globalSpinLimit = data.spinLimit;
+            updateButtonState();
+        });
+
+        onValue(prizesRef, (snap) => {
+            prizes = [];
+            const listDiv = document.getElementById('admin-prizes-list');
+            if(listDiv) listDiv.innerHTML = '<strong>Lista nagród:</strong><br>';
+
+            snap.forEach(child => {
+                const p = child.val();
+                p.id = child.key;
+                prizes.push(p);
+
+                // Admin podgląd
+                if(listDiv) {
+                    const status = p.wonBy ? `(Wygrał: ${p.wonByName})` : '(Dostępna)';
+                    listDiv.innerHTML += `Nr ${p.number}: ${p.secret} ${status}<br>`;
+                }
+            });
+            drawWheel();
+        });
+
+        // 3. Rysowanie Koła (tylko numerki)
+        const canvas = document.getElementById('wheel');
+        const ctx = canvas.getContext('2d');
+        const colors = ['#FF6384', '#36A2EB', '#FFCE56', '#4BC0C0', '#9966FF', '#FF9F40'];
+
+        function drawWheel() {
+            if (prizes.length === 0) return;
+            const arcSize = (2 * Math.PI) / prizes.length;
+            
+            ctx.clearRect(0,0,500,500);
+
+            prizes.forEach((p, i) => {
+                const angle = i * arcSize;
+                ctx.beginPath();
+                // Szary kolor jeśli nagroda już wygrana
+                ctx.fillStyle = p.wonBy ? '#cccccc' : colors[i % colors.length];
+                ctx.moveTo(250, 250);
+                ctx.arc(250, 250, 250, angle, angle + arcSize);
+                ctx.lineTo(250, 250);
+                ctx.fill();
+                ctx.stroke();
+
+                // Tekst (Numer)
+                ctx.save();
+                ctx.translate(250, 250);
+                ctx.rotate(angle + arcSize / 2);
+                ctx.textAlign = "right";
+                ctx.fillStyle = "white";
+                ctx.font = "bold 40px Arial";
+                ctx.fillText(p.number, 230, 10);
+                ctx.restore();
+            });
+        }
+
+        // 4. Logika Kręcenia (GAME LOOP)
+        onValue(gameStateRef, (snap) => {
+            const state = snap.val();
+            const statusDisplay = document.getElementById('status-display');
+            const spinBtn = document.getElementById('spinBtn');
+
+            if (state && state.spinning) {
+                // Rozpocznij animację u wszystkich
+                isSpinning = true;
+                spinBtn.disabled = true;
+                statusDisplay.innerText = `Kręci ${state.spinnerName}...`;
+                
+                // Znajdź indeks wygranej nagrody
+                const winnerIndex = prizes.findIndex(p => p.id === state.prizeId);
+                if (winnerIndex === -1) return;
+
+                // Oblicz obrót
+                const arcSize = 360 / prizes.length;
+                const targetAngle = 360 - (winnerIndex * arcSize) - (arcSize / 2) + 270; 
+                const fullSpins = 5 * 360;
+                const finalRotation = currentRotation + fullSpins + (targetAngle - (currentRotation % 360));
+                
+                canvas.style.transform = `rotate(${finalRotation}deg)`;
+                currentRotation = finalRotation;
+
+                // Po zakończeniu animacji (4s)
+                setTimeout(() => {
+                    isSpinning = false;
+                    
+                    const wonPrize = prizes[winnerIndex];
+                    statusDisplay.innerText = `Wylosowano numer: ${wonPrize.number} (Gracz: ${state.spinnerName})`;
+
+                    // LOGIKA UKRYTEJ NAGRODY (Tylko dla mnie jeśli wygrałem)
+                    if (state.spinnerId === myUserId) {
+                        document.getElementById('secret-prize-modal').style.display = 'block';
+                        document.getElementById('win-num').innerText = wonPrize.number;
+                        document.getElementById('win-secret').innerText = wonPrize.secret;
+                        
+                        // Zaktualizuj mój licznik w bazie (żeby zablokować przycisk)
+                        // Robimy to tu, aby uniknąć błędów przy szybkim odświeżaniu
+                        // (W realnej apce robiłby to backend)
+                    }
+
+                    updateButtonState();
+
+                }, 4000);
+            }
+        });
+
+        // 5. Kliknięcie ZAKRĘĆ
+        document.getElementById('spinBtn').addEventListener('click', () => {
+            if (mySpinCount >= globalSpinLimit) {
+                alert("Wykorzystałeś już swój limit!");
+                return;
+            }
+
+            // Filtrujemy tylko dostępne nagrody
+            const availablePrizes = prizes.filter(p => !p.wonBy);
+            
+            if (availablePrizes.length === 0) {
+                alert("Wszystkie nagrody zostały już rozdane!");
+                return;
+            }
+
+            // Losujemy lokalnie (Client-side logic)
+            const randomPrize = availablePrizes[Math.floor(Math.random() * availablePrizes.length)];
+
+            // Wysyłamy stan do Firebase
+            // 1. Zaznaczamy nagrodę jako wygraną
+            update(ref(db, `prizes/${randomPrize.id}`), { 
+                wonBy: myUserId,
+                wonByName: myName
+            });
+
+            // 2. Zwiększamy licznik usera
+            update(ref(db, `users/${myUserId}`), {
+                spinsUsed: mySpinCount + 1
+            });
+
+            // 3. Uruchamiamy animację dla wszystkich
+            set(gameStateRef, {
+                spinning: true,
+                spinnerId: myUserId,
+                spinnerName: myName,
+                prizeId: randomPrize.id,
+                timestamp: Date.now()
+            });
+
+            // Reset flagi spinning po 5 sekundach (żeby następny mógł kręcić)
+            setTimeout(() => {
+                update(gameStateRef, { spinning: false });
+            }, 5000);
+        });
+
+        function updateButtonState() {
+            const btn = document.getElementById('spinBtn');
+            const available = prizes.some(p => !p.wonBy);
+            
+            if (isSpinning) {
+                btn.disabled = true;
+                btn.innerText = "Losowanie trwa...";
+            } else if (mySpinCount >= globalSpinLimit) {
+                btn.disabled = true;
+                btn.innerText = "Wykorzystano limit";
+                btn.style.background = "#6c757d";
+            } else if (!available) {
+                btn.disabled = true;
+                btn.innerText = "Brak nagród";
+            } else {
+                btn.disabled = false;
+                btn.innerText = "ZAKRĘĆ KOŁEM!";
+            }
+        }
+
+    </script>
+</body>
+</html>
